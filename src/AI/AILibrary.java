@@ -27,6 +27,7 @@ public class AILibrary
     AIList.add( VanguardAI.info );
     AIList.add( Muriel.info );
     AIList.add( JakeMan.info );
+    AIList.add( ManticoreAI.info );
   }
 
   public static class NotAnAI implements AIMaker

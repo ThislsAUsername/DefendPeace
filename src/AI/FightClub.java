@@ -3,6 +3,7 @@ package AI;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.io.ByteArrayOutputStream;
 import java.text.DecimalFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -28,6 +29,7 @@ import Terrain.Environment.Weathers;
 import Terrain.MapInfo;
 import Terrain.MapLibrary;
 import Terrain.MapMaster;
+import Units.Unit;
 import UI.UIUtils;
 
 public class FightClub
@@ -77,6 +79,7 @@ public class FightClub
           matchup.add(ais.get(left));
           matchup.add(ais.get(right));
           GameSet set = new GameSet(new GameSetParams(map, config.games, cos, matchup));
+          set.params.traceAI = config.traceAI;
           GameSetResults result = set.run(System.out);
           standings.get(ais.get(left)).record(result.leftWins, result.rightWins, result.draws);
           standings.get(ais.get(right)).record(result.rightWins, result.leftWins, result.draws);
@@ -95,6 +98,7 @@ public class FightClub
     int games = 2;
     boolean showHelp = false;
     String focusAI;
+    String traceAI;
     List<String> mapNames = new ArrayList<String>();
     List<String> agentNames = new ArrayList<String>();
   }
@@ -114,6 +118,8 @@ public class FightClub
         config.agentNames = splitNames(args[++i]);
       else if( "--focus".equals(args[i]) && i + 1 < args.length )
         config.focusAI = args[++i].trim();
+      else if( "--trace".equals(args[i]) && i + 1 < args.length )
+        config.traceAI = args[++i].trim();
       else
         throw new IllegalArgumentException("Unknown or incomplete FightClub option: " + args[i]);
     }
@@ -193,7 +199,7 @@ public class FightClub
 
   private static void printUsage()
   {
-    System.out.println("Usage: AI.FightClub [--games N] [--maps map1,map2] [--agents ai1,ai2,...] [--focus ai]");
+    System.out.println("Usage: AI.FightClub [--games N] [--maps map1,map2] [--agents ai1,ai2,...] [--focus ai] [--trace ai]");
     System.out.println("Defaults: all 2-player League maps, 2 games per matchup, ISAI/Muriel/JakeMan/Wally/Vanguard.");
   }
 
@@ -273,6 +279,7 @@ public class FightClub
     // Additional settings to mess with. Optional to provide, but public so defaults can be overridden.
     boolean isFogOn = false;
     Weathers defaultWeather = Weathers.CLEAR;
+    String traceAI;
 
     public GameSetParams(MapInfo map, int nGames, List<CommanderInfo> cos, List<AIMaker> ais)
     {
@@ -298,7 +305,9 @@ public class FightClub
         @Override
         public void write(int b) throws IOException{}
       });
-      System.setOut(quietOut);
+      ByteArrayOutputStream traceBytes = new ByteArrayOutputStream();
+      PrintStream traceOut = new PrintStream(traceBytes);
+      System.setOut(null == params.traceAI ? quietOut : traceOut);
       try
       {
         MapInfo mi = params.mapInfo;
@@ -325,7 +334,7 @@ public class FightClub
             Army army = new Army(scenario, com);
             army.team = seat;
             AIController controller = cInfo.myAi.create(army);
-            controller.setLogging(false);
+            controller.setLogging(null != params.traceAI && cInfo.myAi.getName().equalsIgnoreCase(params.traceAI));
             army.setAIController(controller);
             combatants.add(army);
             teamMapping.put(seat, cInfo);
@@ -342,6 +351,8 @@ public class FightClub
           GameResults gameResults = runGame(newGame, defaultOut);
           results.record(gameResults, teamMapping);
           defaultOut.printf("  Game %d: %s%n", gameIndex + 1, gameResults);
+          if( null != params.traceAI )
+            printTrace(traceBytes, defaultOut);
         }
 
         defaultOut.println("Series: " + results);
@@ -350,8 +361,18 @@ public class FightClub
       finally
       {
         System.setOut(defaultOut);
+        traceOut.close();
         quietOut.close();
       }
+    }
+
+    private void printTrace(ByteArrayOutputStream traceBytes, PrintStream out)
+    {
+      String[] lines = traceBytes.toString().split("\\r?\\n");
+      for( String line : lines )
+        if( line.contains("[Manticore]") || line.contains("WARNING! AI Action") )
+          out.println("    " + line);
+      traceBytes.reset();
     }
 
     public static class GameResults
@@ -407,10 +428,20 @@ public class FightClub
           String coPct = df.format(totalThinkTimeNanos == 0 ? 0 : 100 * (stopwatches.get(co) / totalThinkTimeNanos));
           String coTime = df.format(stopwatches.get(co) * ns2s);
           sb.append("      ").append(co.getControllerName()).append(" (").append(co.cos[0].coInfo.name).append("): ")
-            .append("Used ").append(coPct).append("% (").append(coTime).append("s) of the thinking time.\n");
+            .append("Used ").append(coPct).append("% (").append(coTime).append("s) of the thinking time; ")
+            .append(co.getUnits().size()).append(" units, ").append(getArmyValue(co)).append(" unit value, ")
+            .append(co.money).append(" funds, ").append(co.getOwnedProperties().size()).append(" properties.\n");
         }
 
         return sb.toString();
+      }
+
+      private int getArmyValue(Army army)
+      {
+        int value = 0;
+        for( Unit unit : army.getUnits() )
+          value += unit.getCost() * unit.getHealth() / 100;
+        return value;
       }
     }
 
