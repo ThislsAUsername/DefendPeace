@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
 
 import CommandingOfficers.Commander;
 import CommandingOfficers.CommanderInfo;
@@ -30,34 +32,169 @@ import UI.UIUtils;
 
 public class FightClub
 {
+  private static final String[] DEFAULT_AGENTS = { "ISAI", "Muriel", "JakeMan", "Wally", "Vanguard" };
+
   public static void main(String[] args)
   {
-    MapLibrary.getMapList();
-    System.out.println();
-
-    // Select map(s).
-    //List<MapInfo> maps = MapLibrary.getMapList();
-    List<MapInfo> maps = Arrays.asList(MapLibrary.getByName("AW3 Little Island"),
-                                       MapLibrary.getByName("Shadows chase you endlessly"),
-                                       MapLibrary.getByName("Blood on my Hands"),
-                                       MapLibrary.getByName("Aria of War"));
-    // How many bouts per map?
-    int numGamesPerSet = 3;
-    // Select CO(s).
-    List<CommanderInfo> COs = Arrays.asList(NotACO.getInfo(), NotACO.getInfo());
-    // Select AI(s).
-    List<AIMaker> AIs = Arrays.asList(JakeMan.oldSchoolCool, JakeMan.info);
-
-    // Run a set of games on each map.
-    for( int setNum = 0; setNum < maps.size(); ++setNum )
+    TournamentConfig config = parseArgs(args);
+    if( config.showHelp )
     {
-      MapInfo setMap = maps.get(setNum);
-      System.out.println("Starting set " + setNum + " on " + setMap.mapName);
-      GameSet set = new GameSet(new GameSetParams(setMap, numGamesPerSet, COs, AIs));
-      set.run();
+      printUsage();
+      return;
     }
 
-    System.out.println("All sets complete!");
+    List<MapInfo> maps = selectMaps(config.mapNames);
+    List<AIMaker> ais = selectAIs(config.agentNames);
+    if( ais.size() < 2 )
+      throw new IllegalArgumentException("FightClub needs at least two agents.");
+    if( null != config.focusAI && !containsAI(ais, config.focusAI) )
+      throw new IllegalArgumentException("The focal AI must also be included in --agents.");
+
+    Map<AIMaker, TournamentRecord> standings = new LinkedHashMap<AIMaker, TournamentRecord>();
+    for( AIMaker ai : ais )
+      standings.put(ai, new TournamentRecord());
+
+    System.out.printf("FightClub: %d League maps, %d games per matchup%n", maps.size(), config.games);
+    for( MapInfo map : maps )
+    {
+      if( map.getNumPlayers() != 2 )
+      {
+        System.out.printf("Skipping %s: expected a 2-player map, found %d players%n", map.mapName, map.getNumPlayers());
+        continue;
+      }
+      for( int left = 0; left < ais.size(); ++left )
+      {
+        for( int right = left + 1; right < ais.size(); ++right )
+        {
+          if( null != config.focusAI
+              && !ais.get(left).getName().equalsIgnoreCase(config.focusAI)
+              && !ais.get(right).getName().equalsIgnoreCase(config.focusAI) )
+            continue;
+          List<CommanderInfo> cos = new ArrayList<CommanderInfo>();
+          cos.add(NotACO.getInfo());
+          cos.add(NotACO.getInfo());
+          List<AIMaker> matchup = new ArrayList<AIMaker>();
+          matchup.add(ais.get(left));
+          matchup.add(ais.get(right));
+          GameSet set = new GameSet(new GameSetParams(map, config.games, cos, matchup));
+          GameSetResults result = set.run(System.out);
+          standings.get(ais.get(left)).record(result.leftWins, result.rightWins, result.draws);
+          standings.get(ais.get(right)).record(result.rightWins, result.leftWins, result.draws);
+        }
+      }
+    }
+
+    System.out.println("\nTournament standings (W-L-D, score rate):");
+    for( AIMaker ai : ais )
+      System.out.printf("  %-12s %s%n", ai.getName(), standings.get(ai));
+    System.out.println("FightClub complete.");
+  }
+
+  private static class TournamentConfig
+  {
+    int games = 2;
+    boolean showHelp = false;
+    String focusAI;
+    List<String> mapNames = new ArrayList<String>();
+    List<String> agentNames = new ArrayList<String>();
+  }
+
+  private static TournamentConfig parseArgs(String[] args)
+  {
+    TournamentConfig config = new TournamentConfig();
+    for( int i = 0; i < args.length; ++i )
+    {
+      if( "--help".equals(args[i]) || "-h".equals(args[i]) )
+        config.showHelp = true;
+      else if( "--games".equals(args[i]) && i + 1 < args.length )
+        config.games = Integer.parseInt(args[++i]);
+      else if( "--maps".equals(args[i]) && i + 1 < args.length )
+        config.mapNames = splitNames(args[++i]);
+      else if( "--agents".equals(args[i]) && i + 1 < args.length )
+        config.agentNames = splitNames(args[++i]);
+      else if( "--focus".equals(args[i]) && i + 1 < args.length )
+        config.focusAI = args[++i].trim();
+      else
+        throw new IllegalArgumentException("Unknown or incomplete FightClub option: " + args[i]);
+    }
+    if( config.games < 1 )
+      throw new IllegalArgumentException("--games must be at least 1.");
+    if( config.agentNames.isEmpty() )
+      for( String name : DEFAULT_AGENTS )
+        config.agentNames.add(name);
+    return config;
+  }
+
+  private static List<String> splitNames(String csv)
+  {
+    List<String> names = new ArrayList<String>();
+    for( String name : csv.split(",") )
+      if( !name.trim().isEmpty() )
+        names.add(name.trim());
+    return names;
+  }
+
+  private static List<MapInfo> selectMaps(List<String> requestedNames)
+  {
+    List<MapInfo> maps = new ArrayList<MapInfo>();
+    for( MapInfo map : MapLibrary.getMapList() )
+    {
+      boolean inLeague = "League".equals(map.dirPath) || map.dirPath.startsWith("League/");
+      if( !inLeague )
+        continue;
+      if( requestedNames.isEmpty() || containsIgnoreCase(requestedNames, map.mapName) )
+        maps.add(map);
+    }
+    for( String requested : requestedNames )
+      if( !containsMap(maps, requested) )
+        throw new IllegalArgumentException("No League map named '" + requested + "'.");
+    return maps;
+  }
+
+  private static List<AIMaker> selectAIs(List<String> requestedNames)
+  {
+    List<AIMaker> selected = new ArrayList<AIMaker>();
+    for( String requested : requestedNames )
+    {
+      AIMaker match = null;
+      for( AIMaker ai : AILibrary.getAIList() )
+        if( ai.getName().equalsIgnoreCase(requested) )
+          match = ai;
+      if( null == match )
+        throw new IllegalArgumentException("No AI named '" + requested + "'.");
+      selected.add(match);
+    }
+    return selected;
+  }
+
+  private static boolean containsIgnoreCase(List<String> names, String name)
+  {
+    for( String candidate : names )
+      if( candidate.equalsIgnoreCase(name) )
+        return true;
+    return false;
+  }
+
+  private static boolean containsMap(List<MapInfo> maps, String name)
+  {
+    for( MapInfo map : maps )
+      if( map.mapName.equalsIgnoreCase(name) )
+        return true;
+    return false;
+  }
+
+  private static boolean containsAI(List<AIMaker> ais, String name)
+  {
+    for( AIMaker ai : ais )
+      if( ai.getName().equalsIgnoreCase(name) )
+        return true;
+    return false;
+  }
+
+  private static void printUsage()
+  {
+    System.out.println("Usage: AI.FightClub [--games N] [--maps map1,map2] [--agents ai1,ai2,...] [--focus ai]");
+    System.out.println("Defaults: all 2-player League maps, 2 games per matchup, ISAI/Muriel/JakeMan/Wally/Vanguard.");
   }
 
   static class ContestantInfo
@@ -74,34 +211,54 @@ public class FightClub
   static class GameSetResults
   {
     String mapName;
-    HashMap<ContestantInfo, Integer> scores = new HashMap<ContestantInfo, Integer>();
+    AIMaker leftAI, rightAI;
+    int leftWins, rightWins, draws, totalTurns;
 
     public GameSetResults(String mapName, List<ContestantInfo> contestants)
     {
       this.mapName = mapName;
-      for(ContestantInfo cc : contestants)
-        scores.put(cc, 0);
+      leftAI = contestants.get(0).myAi;
+      rightAI = contestants.get(1).myAi;
     }
 
-    public void incrementScore(ContestantInfo cInfo)
+    public void record(GameSet.GameResults result, Map<Integer, ContestantInfo> teamMapping)
     {
-      scores.put(cInfo, scores.get(cInfo) + 1);
+      totalTurns += result.numTurns;
+      if( result.winningTeam < 0 )
+        ++draws;
+      else if( teamMapping.get(result.winningTeam).myAi == leftAI )
+        ++leftWins;
+      else if( teamMapping.get(result.winningTeam).myAi == rightAI )
+        ++rightWins;
     }
 
     @Override
     public String toString()
     {
-      StringBuffer sb = new StringBuffer();
-      ContestantInfo[] cInfos = scores.keySet().toArray(new ContestantInfo[0]);
-      sb.append(String.format("%s (%s)", cInfos[0].myAi.getName(), cInfos[0].myCo.name));
-      for( int cc = 1; cc < cInfos.length; ++cc)
-        sb.append(String.format(" vs %s (%s)", cInfos[cc].myAi.getName(), cInfos[cc].myCo.name));
-      sb.append(String.format(" on %s\n", mapName));
-      sb.append(String.format("  %d", scores.get(cInfos[0])));
-      for( int cc = 1; cc < cInfos.length; ++cc)
-        sb.append(String.format(" to %d", scores.get(cInfos[cc])));
-      sb.append('\n');
-      return sb.toString();
+      int games = leftWins + rightWins + draws;
+      double averageTurns = games == 0 ? 0 : (double) totalTurns / games;
+      return String.format("%-32s %-12s %d-%d-%d %-12s (avg %.1f turns)%n",
+          mapName, leftAI.getName(), leftWins, rightWins, draws, rightAI.getName(), averageTurns);
+    }
+  }
+
+  static class TournamentRecord
+  {
+    int wins, losses, draws;
+
+    void record(int won, int lost, int tied)
+    {
+      wins += won;
+      losses += lost;
+      draws += tied;
+    }
+
+    @Override
+    public String toString()
+    {
+      int games = wins + losses + draws;
+      double scoreRate = games == 0 ? 0 : (wins + draws * 0.5) * 100.0 / games;
+      return String.format("%d-%d-%d, %.1f%% (%d games)", wins, losses, draws, scoreRate, games);
     }
   }
 
@@ -135,81 +292,66 @@ public class FightClub
       params = gameSetParams;
     }
 
-    public void run()
+    public GameSetResults run(PrintStream defaultOut)
     {
-      // suppress normal printing to avoid spam and speed stuff up a lil'
-      PrintStream defaultOut = System.out;
-      System.setOut(new PrintStream(new OutputStream(){
+      PrintStream quietOut = new PrintStream(new OutputStream(){
         @Override
         public void write(int b) throws IOException{}
-      }));
-
-      MapInfo mi = params.mapInfo;
-      List<ContestantInfo> contestants = new ArrayList<ContestantInfo>();
-      for( int cc = 0; cc < params.COs.size(); cc++)
-        contestants.add(new ContestantInfo(params.COs.get(cc), params.AIs.get(cc)));
-      GameSetResults results = new GameSetResults(mi.mapName, contestants);
-
-      for( int gameIndex = 0; gameIndex < params.numGames; ++gameIndex )
+      });
+      System.setOut(quietOut);
+      try
       {
-        boolean simulCounters = false;
-        GameScenario scenario = new GameScenario(mi.getValidUnitModelSchemes()[0],
-            GameScenario.DEFAULT_INCOME, GameScenario.DEFAULT_STARTING_FUNDS, GameScenario.DEFAULT_UNIT_CAP, FogMode.OFF_DOR, TagMode.OFF, simulCounters);
+        MapInfo mi = params.mapInfo;
+        List<ContestantInfo> contestants = new ArrayList<ContestantInfo>();
+        for( int cc = 0; cc < params.COs.size(); cc++)
+          contestants.add(new ContestantInfo(params.COs.get(cc), params.AIs.get(cc)));
+        GameSetResults results = new GameSetResults(mi.mapName, contestants);
 
-        int numCos = mi.getNumPlayers();
-
-        // Create all of the combatants.
-        HashMap<Integer, ContestantInfo> teamMapping = new HashMap<Integer, ContestantInfo>(); // TODO: This currently doesn't work for team games. 
-        List<Army> combatants = new ArrayList<>();
-        // Offset cc by gameIndex to rotate the contestant starting locations.
-        for( int cc = gameIndex; cc < (gameIndex + contestants.size()); ++cc){
-          int ci = cc % contestants.size();
-          ContestantInfo cInfo = contestants.get(ci);
-          Commander com = cInfo.myCo.create(scenario.rules);
-          com.myColor = UIUtils.getCOColors()[ci];
-          com.faction = UIUtils.getFactions()[ci];
-          Army army = new Army(scenario, com);
-          army.team = ci;
-          army.setAIController(cInfo.myAi.create(army));
-          combatants.add(army);
-          teamMapping.put(ci, cInfo);
-        }
-
-        if( numCos != combatants.size() )
+        for( int gameIndex = 0; gameIndex < params.numGames; ++gameIndex )
         {
-          defaultOut.println(String.format("WARNING: Wrong number of COs specified for this map (expected %d, got %d)!", numCos, combatants.size()));
-          return;
+          boolean simulCounters = false;
+          GameScenario scenario = new GameScenario(mi.getValidUnitModelSchemes()[0],
+              GameScenario.DEFAULT_INCOME, GameScenario.DEFAULT_STARTING_FUNDS, GameScenario.DEFAULT_UNIT_CAP, FogMode.OFF_DOR, TagMode.OFF, simulCounters);
+
+          HashMap<Integer, ContestantInfo> teamMapping = new HashMap<Integer, ContestantInfo>();
+          List<Army> combatants = new ArrayList<Army>();
+          for( int seat = 0; seat < 2; ++seat )
+          {
+            int contestantIndex = (seat + gameIndex) % contestants.size();
+            ContestantInfo cInfo = contestants.get(contestantIndex);
+            Commander com = cInfo.myCo.create(scenario.rules);
+            com.myColor = UIUtils.getCOColors()[seat];
+            com.faction = UIUtils.getFactions()[seat];
+            Army army = new Army(scenario, com);
+            army.team = seat;
+            AIController controller = cInfo.myAi.create(army);
+            controller.setLogging(false);
+            army.setAIController(controller);
+            combatants.add(army);
+            teamMapping.put(seat, cInfo);
+          }
+
+          final Army[] combatantArray = combatants.toArray(new Army[0]);
+          MapMaster map = new MapMaster(combatantArray, mi);
+          GameInstance newGame = map.initOK()
+              ? new GameInstance(scenario, combatantArray, map, params.defaultWeather, simulCounters)
+              : null;
+
+          if( null == newGame )
+            throw new IllegalStateException("Could not initialize map " + mi.mapName);
+          GameResults gameResults = runGame(newGame, defaultOut);
+          results.record(gameResults, teamMapping);
+          defaultOut.printf("  Game %d: %s%n", gameIndex + 1, gameResults);
         }
 
-        defaultOut.println("  Starting game " + gameIndex + " on map " + mi.mapName + " with combatants:");
-        for( int i = 0; i < numCos; ++i )
-          defaultOut.println("    Team " + combatants.get(i).team + ": "
-                               + combatants.get(i).getControllerName() + " controlling " + combatants.get(i).cos[0].coInfo.name);
-
-        // Build the CO list and the new map and create the game instance.
-        final Army[] combatantArray = combatants.toArray(new Army[0]);
-        MapMaster map = new MapMaster(combatantArray, mi);
-        GameInstance newGame = null;
-        if( map.initOK() )
-        {
-          newGame = new GameInstance(scenario, combatantArray, map, params.defaultWeather, simulCounters);
-        }
-
-        GameResults gameResults = runGame(newGame, defaultOut);
-        List<Army> winners = gameResults.winners;
-        int winningTeam = winners.get(0).team;
-        defaultOut.println("  Game " + gameIndex + " Results:");
-        defaultOut.println(gameResults);
-//        defaultOut.println("Winners:");
-//        for( Commander winner : winners )
-//          defaultOut.println("\t" + winner.coInfo.name);
-
-        results.incrementScore(teamMapping.get(winningTeam));
+        defaultOut.println("Series: " + results);
+        return results;
       }
-
-      defaultOut.println("Set results:");
-      defaultOut.println(results);
-      System.setOut(defaultOut);
+      finally
+      {
+        System.setOut(defaultOut);
+        quietOut.close();
+      }
     }
 
     public static class GameResults
@@ -232,7 +374,7 @@ public class FightClub
       {
         winners = victors;
         contestants = players;
-        winningTeam = winners.get(0).team;
+        winningTeam = winners.size() == 1 ? winners.get(0).team : -1;
         numTurns = nTurns;
         endReason = reason;
         totalGameTimeNanos = gameRunTime;
@@ -246,19 +388,23 @@ public class FightClub
         double ns2s = 1./1000000000;
         DecimalFormat df = new DecimalFormat("#.##");
 
-        sb.append("    Team ").append(winningTeam).append(" wins by ").append(endReason).append(" after ").append(numTurns).append(" turns.\n")
+        if( winningTeam < 0 )
+          sb.append("    Draw by ").append(endReason).append(" after ").append(numTurns).append(" turns.\n");
+        else
+          sb.append("    Team ").append(winningTeam).append(" wins by ").append(endReason).append(" after ").append(numTurns).append(" turns.\n");
+        sb
           .append("    Game took ").append(df.format(totalGameTimeNanos * ns2s)).append(" seconds").append('\n');
         double totalThinkTimeNanos = 0;
         for( Long thinkTime : stopwatches.values() )
         {
           totalThinkTimeNanos += thinkTime;
         }
-        String thinkPct = df.format(100*(totalThinkTimeNanos / totalGameTimeNanos));
+        String thinkPct = df.format(totalGameTimeNanos == 0 ? 0 : 100*(totalThinkTimeNanos / totalGameTimeNanos));
         String thinkTime = df.format(totalThinkTimeNanos * ns2s);
         sb.append("    Thinking comprised ").append(thinkPct).append("% (").append(thinkTime).append("s) of the run time\n");
         for( Army co : contestants )
         {
-          String coPct = df.format(100 * (stopwatches.get(co) / totalThinkTimeNanos));
+          String coPct = df.format(totalThinkTimeNanos == 0 ? 0 : 100 * (stopwatches.get(co) / totalThinkTimeNanos));
           String coTime = df.format(stopwatches.get(co) * ns2s);
           sb.append("      ").append(co.getControllerName()).append(" (").append(co.cos[0].coInfo.name).append("): ")
             .append("Used ").append(coPct).append("% (").append(coTime).append("s) of the thinking time.\n");
@@ -337,18 +483,25 @@ public class FightClub
         }
         stopwatches.put(game.activeArmy, stopwatches.get(game.activeArmy) + thinkTimeNanos);
 
-        // Map should-ish be covered in units by turncount == map area
+        // Avoid awarding a forced win when the armies are tied at the evaluation limit.
         if(game.getCurrentTurn() > Math.max(game.gameMap.mapWidth, game.gameMap.mapHeight))
         {
-          if(game.armies[0].getUnits().size()/2 > game.armies[1].getUnits().size() )
+          int firstCount = game.armies[0].getUnits().size();
+          int secondCount = game.armies[1].getUnits().size();
+          if(firstCount > secondCount)
           {
             game.armies[1].isDefeated = true;
             isGameOver = true;
             endReason = GameResults.EndCondition.TURN_LIMIT;
           }
-          if(game.armies[1].getUnits().size()/2 > game.armies[0].getUnits().size() )
+          else if(secondCount > firstCount)
           {
             game.armies[0].isDefeated = true;
+            isGameOver = true;
+            endReason = GameResults.EndCondition.TURN_LIMIT;
+          }
+          else
+          {
             isGameOver = true;
             endReason = GameResults.EndCondition.TURN_LIMIT;
           }

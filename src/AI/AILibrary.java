@@ -24,6 +24,7 @@ public class AILibrary
     AIList.add( InfantrySpamAI.info );
     AIList.add( SpenderAI.info );
     AIList.add( WallyAI.info );
+    AIList.add( VanguardAI.info );
     AIList.add( Muriel.info );
     AIList.add( JakeMan.info );
   }

@@ -15,7 +15,7 @@ import lombok.var;
 
 public class JakeMan extends ModularAI
 {
-  private static class instantiator implements AIMaker
+  static class instantiator implements AIMaker
   {
     private boolean buildCounters   = true;
     private boolean buildMdCounters = true;
