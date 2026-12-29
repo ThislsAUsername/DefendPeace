@@ -54,28 +54,34 @@ public class AudioEngine
   private static SoundThread soundThread;
   public static void initialize()
   {
+    AudioUtils.initialize();
     soundDeviceOption.optionList.clear();
     for (var opt : DEFAULT_SOUND_DEVICES)
       soundDeviceOption.optionList.add(opt);
     AudioFormat baseFormat = AudioUtils.getMenuTheme().loop.targetFormat;
-    AudioFormat targetFormat = new AudioFormat(AudioFormat.Encoding.PCM_SIGNED, baseFormat.getSampleRate(), 16,
+    Mixer mix = null;
+    if( null != baseFormat ) // Only try to set stuff up if we have the main menu theme, to avoid crashing.
+    {
+      AudioFormat targetFormat = new AudioFormat(AudioFormat.Encoding.PCM_SIGNED, baseFormat.getSampleRate(), 16,
           baseFormat.getChannels(), baseFormat.getChannels() * 2, baseFormat.getSampleRate(), false);
 
-    // get a line from a mixer in the system with the wanted format
-    DataLine.Info info = new DataLine.Info(SourceDataLine.class, targetFormat);
-    Mixer.Info[] mixers = AudioSystem.getMixerInfo();
-    for( var m : mixers )
-    {
-      var mix = AudioSystem.getMixer(m);
-      String name = m.getName();
-      //System.out.println("Got " + name);
-      if (! mix.isLineSupported(info))
-        continue;
-      soundDeviceOption.optionList.add(name);
+      // get a line from a mixer in the system with the wanted format
+      DataLine.Info info = new DataLine.Info(SourceDataLine.class, targetFormat);
+      Mixer.Info[] mixers = AudioSystem.getMixerInfo();
+      for( var m : mixers )
+      {
+        mix = AudioSystem.getMixer(m);
+        String name = m.getName();
+        //System.out.println("Got " + name);
+        if( !mix.isLineSupported(info) )
+          continue;
+        soundDeviceOption.optionList.add(name);
+      }
+
+      // figure out what to call the Auto option
+      mix = findMixer(info, "Auto"); // Seems grabbing the real Mixer and throwing it away is kosher
     }
 
-    // figure out what to call the Auto option
-    Mixer mix = findMixer(info, "Auto"); // Seems grabbing the real Mixer and throwing it away is kosher
     if( null == mix )
       soundDeviceOption.optionList.set(0, "Auto (not found)");
     else // seems the name appends " [default]" when it's the default

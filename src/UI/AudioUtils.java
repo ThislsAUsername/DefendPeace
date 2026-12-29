@@ -20,7 +20,7 @@ public class AudioUtils
   private static final String UNKNOWN_CO_FORMAT = "res/audio/aw1/unused/credits%s.ogg"; // Planning to allow selecting your theme, so a hardcoded default seems fine.
   private static HashMap<String, LoopMusic> allThemes = new HashMap<>(); // Map from music format string to the audio streams
   private static HashMap<UIUtils.SourceGames, String> sourceGameToCategory;
-  static
+  public static void initialize() // Called by AudioEngine because a raw static block gets called after AE initialize()
   {
     sourceGameToCategory = new HashMap<>();
     sourceGameToCategory.put(UIUtils.SourceGames.AW1, "aw1/");
